@@ -38,10 +38,11 @@ class PMPLMWorkbench(Workbench):
         from freecad import parts_manager_plm
 
         # Import the command modules.
-        from freecad.parts_manager_plm import Login, BrowseSearch, Workspace, SearchParts, plmcheckin
+        from freecad.parts_manager_plm import Login, BrowseSearch, Workspace, SearchParts, plmcheckin, Templates
 
         # Register the Check-In command.
         plmcheckin.register_command()
+        Templates.register_command()
 
         # Toolbar and menu commands.
         self.commands = [
@@ -50,6 +51,7 @@ class PMPLMWorkbench(Workbench):
             "PMPLM_Workspace",
             "PMPLM_SearchParts",
             "PMPLM_CheckIn",
+            "PMPLM_Templates",
         ]
 
         self.appendToolbar(

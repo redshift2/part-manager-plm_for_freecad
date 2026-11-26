@@ -19,6 +19,7 @@ ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "resources",
 
 
 class GlobalWorkspacePanel(QtWidgets.QWidget):
+    activeChanged = QtCore.Signal()
     def __init__(self, connection, parent=None):
         super().__init__(parent)
         self.connection = connection
@@ -62,10 +63,11 @@ class GlobalWorkspacePanel(QtWidgets.QWidget):
         self.workspace_combo.setMinimumWidth(230)
         self.workspace_combo.currentIndexChanged.connect(self.refresh_inventory)
         top.addWidget(self.workspace_combo, 1)
-        self._button('Refresh', lambda _checked=False: self.refresh_workspaces(), top)
-        self._button('Create', self.create_workspace, top)
-        self.duplicate_button = self._button('Duplicate', self.duplicate_workspace, top)
-        self.delete_button = self._button('Delete', self.delete_workspace, top)
+        self._icon_button('workspace-refresh.svg', 'Refresh workspaces', lambda _checked=False: self.refresh_workspaces(), top)
+        self._icon_button('workspace-create.svg', 'Create workspace', self.create_workspace, top)
+        self.duplicate_button = self._icon_button('workspace-copy.svg', 'Duplicate workspace', self.duplicate_workspace, top)
+        self.delete_button = self._icon_button('workspace-delete.svg', 'Delete workspace', self.delete_workspace, top)
+        self.activate_button = self._icon_button('workspace-activate.svg', 'Set as active workspace', self.activate_workspace, top)
         layout.addLayout(top)
 
         self.details = QtWidgets.QLabel('Select a global workspace.')
@@ -109,6 +111,48 @@ class GlobalWorkspacePanel(QtWidgets.QWidget):
     def _workspace_id(self):
         return self.workspace_combo.currentData()
 
+    def _active_key(self):
+        server = str(getattr(self.connection, 'url', '') or '').rstrip('/')
+        user = str(getattr(self.connection, 'user', '') or '')
+        return 'activeGlobalWorkspace/' + hashlib.sha256((server + '|' + user).encode()).hexdigest()
+
+    def _is_active(self, wid):
+        settings = QtCore.QSettings('PMPLM', 'PartsManager')
+        folder = str(settings.value('globalWorkspaceDirectory/{}'.format(wid), '') or '')
+        active = str(settings.value('workspace', '') or '')
+        return (wid is not None and str(settings.value(self._active_key(), '')) == str(wid)
+                and bool(folder and active) and os.path.isdir(folder)
+                and os.path.realpath(folder) == os.path.realpath(active))
+
+    def select_active(self):
+        for i in range(self.workspace_combo.count()):
+            if self._is_active(self.workspace_combo.itemData(i)):
+                self.workspace_combo.setCurrentIndex(i)
+                return True
+        return False
+
+    def activate_workspace(self):
+        wid = self._workspace_id()
+        if wid is None:
+            return
+        directory = self._sync_directory()
+        if not directory:
+            directory = QtWidgets.QFileDialog.getExistingDirectory(self, 'Select Local Folder for Global Workspace', os.path.expanduser('~'))
+        if not directory:
+            return
+        directory = os.path.realpath(directory)
+        settings = QtCore.QSettings('PMPLM', 'PartsManager')
+        settings.setValue('globalWorkspaceDirectory/{}'.format(wid), directory)
+        settings.setValue(self._active_key(), str(wid))
+        settings.setValue('workspace', directory)
+        settings.sync()
+        prefs = FreeCAD.ParamGet('User parameter:BaseApp/Preferences/General')
+        prefs.SetString('WorkingDir', directory)
+        prefs.SetString('FileOpenSavePath', directory)
+        self.refresh_workspaces(wid)
+        self.activeChanged.emit()
+        self.status.setText('Active workspace: ' + directory)
+
     def _role(self):
         return str((self.current_workspace or {}).get('role', '')).upper()
 
@@ -122,6 +166,7 @@ class GlobalWorkspacePanel(QtWidgets.QWidget):
         self.members_button.setEnabled(owner)
         self.delete_button.setEnabled(owner)
         self.duplicate_button.setEnabled(selected)
+        self.activate_button.setEnabled(selected and not self._is_active(self._workspace_id()))
         self.sync_button.setEnabled(selected)
         self.open_button.setEnabled(selected)
         self.checkout_button.setEnabled(selected)
@@ -160,7 +205,7 @@ class GlobalWorkspacePanel(QtWidgets.QWidget):
             self.workspace_combo.clear()
             for w in self.workspaces:
                 if isinstance(w, dict) and w.get('id') is not None:
-                    self.workspace_combo.addItem(str(w.get('name') or 'Unnamed Workspace'), w['id'])
+                    self.workspace_combo.addItem(('★ ' if self._is_active(w['id']) else '') + str(w.get('name') or 'Unnamed Workspace'), w['id'])
             # Compare IDs as strings: the API and Qt may return different types.
             # A Qt clicked(bool) argument must never be treated as a workspace ID.
             index = -1
@@ -377,7 +422,12 @@ class GlobalWorkspacePanel(QtWidgets.QWidget):
             return
         try:
             self.api.delete(workspace_id)
+            settings = QtCore.QSettings('PMPLM', 'PartsManager')
+            if self._is_active(workspace_id):
+                settings.remove(self._active_key())
+                settings.sync()
             self.refresh_workspaces()
+            self.activeChanged.emit()
         except Exception as exc:
             self._error('Delete workspace failed', exc)
 
@@ -527,7 +577,7 @@ class GlobalWorkspacePanel(QtWidgets.QWidget):
         settings = QtCore.QSettings('PMPLM', 'PartsManager')
         key = 'globalWorkspaceDirectory/{}'.format(workspace_id)
         previous = str(settings.value(key, '') or '')
-        directory = QtWidgets.QFileDialog.getExistingDirectory(
+        directory = self._sync_directory() if self._is_active(workspace_id) else QtWidgets.QFileDialog.getExistingDirectory(
             self, 'Select Local Folder for Global Workspace', previous or os.path.expanduser('~'))
         if not directory:
             return

@@ -38,12 +38,7 @@ class WorkspacePanel:
     def __init__(self):
         self.connection = Login.get_connection()
 
-        self.settings = QtCore.QSettings(
-            QtCore.QSettings.IniFormat,
-            QtCore.QSettings.UserScope,
-            "PMPLM",
-            "PartsManager"
-        )
+        self.settings = QtCore.QSettings("PMPLM", "PartsManager")
 
         self.workspaces = []
         self.current_workspace = ""
@@ -263,6 +258,7 @@ class WorkspacePanel:
                 from freecad.parts_manager_plm.GlobalWorkspace import GlobalWorkspacePanel
                 self.global_workspace_page = GlobalWorkspacePanel(self.connection)
                 self.workspace_tabs.addTab(self.global_workspace_page, 'Global Workspaces')
+                self.global_workspace_page.activeChanged.connect(self.load_workspaces)
             else:
                 self.global_workspace_page.set_connection(self.connection)
         except Exception as exc:
@@ -1954,7 +1950,7 @@ class WorkspacePanel:
 
         for path in self.workspaces:
             self.workspace_combo.addItem(
-                os.path.basename(path) or path,
+                ("★ " if path == saved_workspace else "") + (os.path.basename(path) or path),
                 path
             )
 
@@ -2176,7 +2172,13 @@ class WorkspacePanel:
                 workspace_path
             )
 
+            page = getattr(self, "global_workspace_page", None)
+            if page is not None:
+                self.settings.remove(page._active_key())
             self.settings.sync()
+            self.load_workspaces()
+            if page is not None:
+                page.refresh_workspaces()
 
             self.current_workspace = workspace_path
 
@@ -3218,7 +3220,15 @@ class WorkspacePanel:
         )
 
     def show(self):
+        self.settings.sync()
         self.configure_global_workspace()
+        self.load_workspaces()
+        page = getattr(self, "global_workspace_page", None)
+        if page is not None and page.select_active():
+            self.workspace_tabs.setCurrentWidget(page)
+        else:
+            self.workspace_tabs.setCurrentIndex(0)
+            self.refresh_parts()
         self.dialog.show()
         self.dialog.raise_()
         self.dialog.activateWindow()
